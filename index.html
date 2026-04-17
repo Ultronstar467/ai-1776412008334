@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Snake Game</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            background-color: #333;
+            color: #eee;
+            font-family: 'Press Start 2P', cursive;
+            font-size: 14px;
+            overflow: hidden; /* Prevent scrollbars */
+        }
+
+        h1 {
+            color: #4CAF50;
+            text-shadow: 2px 2px #222;
+            margin-bottom: 20px;
+        }
+
+        #game-info {
+            display: flex;
+            justify-content: space-around;
+            width: 100%;
+            max-width: 400px;
+            margin-bottom: 20px;
+            font-size: 1.2em;
+            background-color: #222;
+            padding: 10px;
+            border-radius: 5px;
+            box-shadow: 0 0 10px rgba(0, 255, 0, 0.3);
+        }
+
+        #game-container {
+            border: 5px solid #555;
+            background-color: #222;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.5);
+            padding: 5px; /* Small internal padding */
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        canvas {
+            background-color: #000;
+            display: block; /* Remove extra space below canvas */
+        }
+
+        button {
+            padding: 15px 30px;
+            font-size: 1.2em;
+            cursor: pointer;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            transition: background-color 0.3s ease, transform 0.1s ease;
+            box-shadow: 0 4px #388E3C;
+            outline: none;
+        }
+
+        button:hover {
+            background-color: #45a049;
+            transform: translateY(-2px);
+        }
+
+        button:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px #388E3C;
+        }
+
+        #game-over-screen {
+            position: absolute; /* Position over canvas */
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.85);
+            color: white;
+            padding: 30px;
+            border-radius: 10px;
+            display: none; /* Hidden by default */
+            font-size: 1.5em;
+            text-align: center;
+            border: 2px solid #ff0000;
+            box-shadow: 0 0 25px rgba(255, 0, 0, 0.7);
+            z-index: 10; /* Ensure it's above other elements */
+        }
+        #game-over-screen p {
+            margin: 10px 0;
+        }
+        #game-over-screen button {
+            margin-top: 20px;
+            font-size: 1em;
+            background-color: #f44336;
+            box-shadow: 0 4px #d32f2f;
+        }
+        #game-over-screen button:hover {
+            background-color: #e53935;
+            transform: translateY(-2px);
+        }
+        #game-over-screen button:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px #d32f2f;
+        }
+    </style>
+</head>
+<body>
+    <h1>Snake Game!</h1>
+    <div id="game-info">
+        <div>Score: <span id="score">0</span></div>
+        <div>Speed: <span id="speed">Normal</span></div>
+    </div>
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+    <div id="controls">
+        <button id="start-button">Start Game</button>
+    </div>
+
+    <div id="game-over-screen">
+        <p>GAME OVER!</p>
+        <p>Final Score: <span id="final-score">0</span></p>
+        <button id="restart-button">Play Again</button>
+    </div>
+
+    <script>
+        // DOM elements
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score');
+        const speedDisplay = document.getElementById('speed');
+        const startButton = document.getElementById('start-button');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreDisplay = document.getElementById('final-score');
+        const restartButton = document.getElementById('restart-button');
+
+        // Game constants (frontend-specific for drawing)
+        const CELL_SIZE = 20; // Size of each cell in pixels
+
+        // Game state variables
+        let gameId = null;
+        let currentGameState = null;
+        let gameLoopTimeoutId = null;
+        let lastRequestedDirection = "UP"; // Stores the last direction requested by the player
+
+        const BACKEND_URL = 'http://127.0.0.1:8000'; // FastAPI backend URL
+
+        // Function to draw the current game state on the canvas
+        function drawGame(state) {
+            if (!state) return;
+
+            // Adjust canvas dimensions if they don't match backend board size
+            if (canvas.width !== state.board_width * CELL_SIZE) {
+                canvas.width = state.board_width * CELL_SIZE;
+            }
+            if (canvas.height !== state.board_height * CELL_SIZE) {
+                canvas.height = state.board_height * CELL_SIZE;
+            }
+
+            // Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw snake
+            state.snake.forEach((segment, index) => {
+                ctx.fillStyle = (index === 0) ? 'green' : 'lime'; // Head is darker green
+                ctx.fillRect(segment[0] * CELL_SIZE, segment[1] * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+                ctx.strokeStyle = '#003300'; // Darker border for segments
+                ctx.strokeRect(segment[0] * CELL_SIZE, segment[1] * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+            });
+
+            // Draw food
+            ctx.fillStyle = 'red';
+            ctx.beginPath();
+            // Draw a circle for food, slightly smaller than the cell
+            ctx.arc(
+                state.food[0] * CELL_SIZE + CELL_SIZE / 2,
+                state.food[1] * CELL_SIZE + CELL_SIZE / 2,
+                CELL_SIZE / 2 * 0.8, // Radius
+                0,
+                2 * Math.PI
+            );
+            ctx.fill();
+
+            // Update score and speed display
+            scoreDisplay.textContent = state.score;
+            speedDisplay.textContent = `${(1000 / state.speed_ms).toFixed(1)} cells/s`;
+
+            // Show/hide game over screen
+            if (state.game_over) {
+                gameOverScreen.style.display = 'block';
+                finalScoreDisplay.textContent = state.score;
+            } else {
+                gameOverScreen.style.display = 'none';
+            }
+        }
+
+        // Sends the player's desired direction to the backend
+        async function sendDirectionUpdate(direction) {
+            if (!gameId || (currentGameState && currentGameState.game_over)) return;
+
+            // Only send if the direction has actually changed from the last successful request
+            // This prevents spamming the backend if player holds down a key
+            if (lastRequestedDirection === direction) return;
+
+            try {
+                const response = await fetch(`${BACKEND_URL}/game/${gameId}/direction`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ direction: direction })
+                });
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const data = await response.json();
+                if (data.message === "Direction updated") {
+                    lastRequestedDirection = direction; // Update only if backend accepted
+                }
+            } catch (error) {
+                console.error("Error sending direction update:", error);
+            }
+        }
+
+        // The main game loop, called repeatedly using setTimeout
+        async function gameLoop() {
+            if (!gameId) return;
+
+            try {
+                // Request the next game state from the backend
+                const response = await fetch(`${BACKEND_URL}/game/${gameId}/tick`, { method: 'POST' });
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const newState = await response.json();
+                currentGameState = newState;
+
+                drawGame(currentGameState); // Render the new state
+
+                if (currentGameState.game_over) {
+                    clearTimeout(gameLoopTimeoutId); // Stop the game loop if game is over
+                    startButton.style.display = 'block'; // Show start button again
+                    startButton.textContent = 'Play Again';
+                    return;
+                }
+
+                // If game is not over, schedule the next tick.
+                // The backend's `speed_ms` dictates the interval for the next frontend call.
+                gameLoopTimeoutId = setTimeout(gameLoop, currentGameState.speed_ms);
+
+            } catch (error) {
+                console.error("Error during game tick:", error);
+                clearTimeout(gameLoopTimeoutId); // Stop loop on error
+                alert("An error occurred. Game stopped. Please check backend server.");
+                startButton.style.display = 'block';
+                startButton.textContent = 'Retry Start';
+            }
+        }
+
+        // Initializes a new game by calling the backend /game/start endpoint
+        async function initializeGame() {
+            startButton.style.display = 'none'; // Hide start button
+            gameOverScreen.style.display = 'none'; // Hide game over screen
+            scoreDisplay.textContent = '0'; // Reset score display
+            speedDisplay.textContent = 'Normal'; // Reset speed display
+            lastRequestedDirection = "UP"; // Reset initial direction for a new game
+
+            try {
+                const response = await fetch(`${BACKEND_URL}/game/start`, { method: 'POST' });
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                currentGameState = await response.json();
+                gameId = currentGameState.game_id;
+
+                drawGame(currentGameState); // Draw the initial state
+
+                // Clear any previous game loop and start a new one
+                clearTimeout(gameLoopTimeoutId);
+                gameLoopTimeoutId = setTimeout(gameLoop, currentGameState.speed_ms);
+
+            } catch (error) {
+                console.error("Error starting game:", error);
+                alert(`Failed to start game. Please ensure the backend is running at ${BACKEND_URL}.`);
+                startButton.style.display = 'block'; // Show start button again if start failed
+                startButton.textContent = 'Retry Start';
+            }
+        }
+
+        // Event Listeners for buttons and keyboard input
+        startButton.addEventListener('click', initializeGame);
+        restartButton.addEventListener('click', initializeGame);
+
+        document.addEventListener('keydown', (e) => {
+            if (currentGameState && !currentGameState.game_over) {
+                switch (e.key) {
+                    case 'ArrowUp':
+                    case 'w':
+                    case 'W':
+                        sendDirectionUpdate('UP');
+                        break;
+                    case 'ArrowDown':
+                    case 's':
+                    case 'S':
+                        sendDirectionUpdate('DOWN');
+                        break;
+                    case 'ArrowLeft':
+                    case 'a':
+                    case 'A':
+                        sendDirectionUpdate('LEFT');
+                        break;
+                    case 'ArrowRight':
+                    case 'd':
+                    case 'D':
+                        sendDirectionUpdate('RIGHT');
+                        break;
+                }
+            }
+        });
+
+        // Set initial canvas size based on default board dimensions, before a game even starts
+        // This ensures the canvas exists and is visible even if the backend isn't immediately available.
+        canvas.width = 20 * CELL_SIZE; // Default BOARD_WIDTH * CELL_SIZE
+        canvas.height = 20 * CELL_SIZE; // Default BOARD_HEIGHT * CELL_SIZE
+
+    </script>
+</body>
+</html>
